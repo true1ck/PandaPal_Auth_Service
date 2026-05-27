@@ -743,7 +743,7 @@ router.post(
 
     try {
       const result = await executeOtpRequestWithTiming(async () => {
-        const { email } = req.body;
+        const { email, phone_number, is_signup } = req.body;
         const normalizedEmail = email.trim().toLowerCase();
 
         const enumerationCheck = await detectAndLogEnumeration(clientIp, normalizedEmail, req.headers['user-agent'], 'email');
@@ -759,6 +759,42 @@ router.post(
         if (enumerationCheck.shouldBlock) {
           await blockIpForEnumeration(clientIp);
           return { error: 'Too many requests. IP blocked due to enumeration attempts.', status: 429 };
+        }
+        
+        // Ensure email and phone aren't linked to different accounts before sending OTP
+        if (phone_number) {
+          const phoneSearchParams = preparePhoneSearchParams(phone_number);
+          const usersResult = await db.query(
+            `SELECT id, email, phone_number FROM users WHERE email = $1 OR phone_number = $2 OR phone_number = $3`,
+            [normalizedEmail, phoneSearchParams[0], phoneSearchParams[1]]
+          );
+          const users = usersResult.rows;
+          
+          if (users && users.length > 0) {
+            const sameEmailUser = users.find(u => u.email === normalizedEmail);
+            const samePhoneUser = users.find(u => u.phone_number === phoneSearchParams[0] || u.phone_number === phoneSearchParams[1]);
+
+            if (is_signup === true || is_signup === 'true') {
+              // If signing up, these must NOT exist
+              if (sameEmailUser || samePhoneUser) {
+                return { error: 'An account with this email or phone number already exists. Please log in.', status: 409 };
+              }
+            } else {
+              // If logging in, they MUST match if they both exist on an account
+              if (sameEmailUser && sameEmailUser.phone_number && sameEmailUser.phone_number !== phoneSearchParams[0] && sameEmailUser.phone_number !== phoneSearchParams[1]) {
+                return { error: 'This email is registered with a different phone number.', status: 409 };
+              }
+
+              if (samePhoneUser && samePhoneUser.email && samePhoneUser.email !== normalizedEmail) {
+                return { error: 'This phone number is registered with a different email.', status: 409 };
+              }
+            }
+          } else {
+            // No users found in DB
+            if (is_signup !== true && is_signup !== 'true') {
+              return { error: 'Account not found. Please sign up first.', status: 404 };
+            }
+          }
         }
 
         const { code } = await createOtp(normalizedEmail, 'email');
@@ -830,13 +866,46 @@ router.post(
       const devId = sanitizeDeviceId(device_id);
 
       let user;
-      const found = await db.query(
-        `SELECT id, email, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version
+
+      // === SECURITY HARDENING: CROSS-ACCOUNT UNIQUE CHECK ===
+      // Ensure that email and phone number are not registered to DIFFERENT accounts.
+      const foundByEmail = await db.query(
+        `SELECT id, email, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version
          FROM users WHERE email = $1 AND deleted = FALSE`,
         [normalizedEmail]
       );
+      
+      const phoneSearchParams = preparePhoneSearchParams(phone_number);
+      const foundByPhone = await db.query(
+        `SELECT id, email, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version
+         FROM users WHERE (phone_number = $1 OR phone_number = $2) AND deleted = FALSE`,
+        phoneSearchParams
+      );
 
-      if (found.rows.length === 0) {
+      if (foundByEmail.rows.length > 0 && foundByPhone.rows.length > 0) {
+        if (foundByEmail.rows[0].id !== foundByPhone.rows[0].id) {
+          return res.status(409).json({ error: 'This email and phone number belong to different accounts.' });
+        }
+        user = foundByEmail.rows[0];
+        // Ensure email is marked verified
+        await db.query(`UPDATE users SET is_email_verified = TRUE WHERE id = $1`, [user.id]);
+      } else if (foundByEmail.rows.length > 0) {
+        user = foundByEmail.rows[0];
+        // User exists with this email, but not this phone. Is another phone already set?
+        // Note: decrypt the phone in DB or just compare with encrypted and unencrypted.
+        // It's safer to check if phone_number is simply present.
+        if (user.phone_number && user.phone_number !== phoneSearchParams[0] && user.phone_number !== phoneSearchParams[1]) {
+          return res.status(409).json({ error: 'This email is registered with a different phone number.' });
+        }
+        await db.query(`UPDATE users SET is_email_verified = TRUE, phone_number = $2 WHERE id = $1`, [user.id, encryptedPhone]);
+      } else if (foundByPhone.rows.length > 0) {
+        user = foundByPhone.rows[0];
+        // User exists with this phone, but not this email. Is another email already set?
+        if (user.email && user.email !== normalizedEmail) {
+          return res.status(409).json({ error: 'This phone number is registered with a different email.' });
+        }
+        await db.query(`UPDATE users SET is_email_verified = TRUE, email = $2 WHERE id = $1`, [user.id, normalizedEmail]);
+      } else {
         const newUserResult = await db.query(
           `INSERT INTO users (email, phone_number, language, timezone, is_email_verified)
            VALUES ($1, $2, $3, $4, TRUE)
@@ -844,10 +913,6 @@ router.post(
           [normalizedEmail, encryptedPhone, device_info?.language_code || null, device_info?.timezone || null]
         );
         user = newUserResult.rows[0];
-      } else {
-        user = found.rows[0];
-        // Ensure email is marked verified and phone number is saved if it was missing
-        await db.query(`UPDATE users SET is_email_verified = TRUE, phone_number = COALESCE(phone_number, $2) WHERE id = $1`, [user.id, encryptedPhone]);
       }
 
       await db.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
