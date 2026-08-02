@@ -28,6 +28,10 @@ function signAccessToken(user, options = {}) {
     // === GUEST LOGIN SUPPORT ===
     // Include is_guest flag (defaults to false for backward compatibility)
     is_guest: user.is_guest || false,
+    // === SHARED AUTH SERVICE: APP SCOPING ===
+    // Which product this identity belongs to ('panda_ai' | 'flockivo').
+    // Lets each product's backend reject tokens scoped to the other one.
+    app: user.source_app || 'panda_ai',
   };
 
   // Attach device identifier if provided (per-device token invalidation)

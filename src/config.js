@@ -72,6 +72,10 @@ if (isProduction && corsAllowedOrigins.length === 0) {
 
 module.exports = {
   databaseUrl: process.env.DATABASE_URL,
+  // Supabase (and most managed Postgres) require SSL; a local/dev Postgres
+  // usually doesn't support it at all. Defaults to on (unchanged production
+  // behavior) — set DATABASE_SSL=false for a local database.
+  databaseSsl: process.env.DATABASE_SSL !== 'false',
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET,
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET,
   jwtAccessTtl: process.env.JWT_ACCESS_TTL || '15m',

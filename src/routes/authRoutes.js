@@ -844,11 +844,18 @@ router.post(
     }
 
     try {
-      const { email, phone_number, code, device_id, device_info } = req.body;
+      const { email, phone_number, code, device_id, device_info, app } = req.body;
       const normalizedEmail = email.trim().toLowerCase();
-      // Only encrypt phone number if we are storing it securely
-      const encryptedPhone = encryptPhoneNumber(phone_number);
-      
+      // Which product this login belongs to (defaults to this service's
+      // original consumer). Stamped on new users and echoed in the JWT so
+      // each product's backend can reject tokens scoped to the other.
+      const sourceApp = app === 'flockivo' ? 'flockivo' : 'panda_ai';
+      // Only encrypt/search by phone number when the caller actually
+      // provided one — email-only apps (e.g. Flockivo business login) may
+      // have no phone captured at all.
+      const encryptedPhone = phone_number ? encryptPhoneNumber(phone_number) : null;
+      const phoneSearchParams = phone_number ? preparePhoneSearchParams(phone_number) : null;
+
       const verificationResult = await executeOtpVerifyWithTiming(async () => {
         const isValid = await verifyOtp(normalizedEmail, code, 'email');
         if (!isValid) {
@@ -870,17 +877,22 @@ router.post(
       // === SECURITY HARDENING: CROSS-ACCOUNT UNIQUE CHECK ===
       // Ensure that email and phone number are not registered to DIFFERENT accounts.
       const foundByEmail = await db.query(
-        `SELECT id, email, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version
+        `SELECT id, email, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version,
+                COALESCE(source_app, 'panda_ai') as source_app
          FROM users WHERE email = $1 AND deleted = FALSE`,
         [normalizedEmail]
       );
-      
-      const phoneSearchParams = preparePhoneSearchParams(phone_number);
-      const foundByPhone = await db.query(
-        `SELECT id, email, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version
-         FROM users WHERE (phone_number = $1 OR phone_number = $2) AND deleted = FALSE`,
-        phoneSearchParams
-      );
+
+      // Only look up by phone if the caller actually provided one — when it
+      // wasn't provided there's nothing to cross-check against.
+      const foundByPhone = phoneSearchParams
+        ? await db.query(
+            `SELECT id, email, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version,
+                    COALESCE(source_app, 'panda_ai') as source_app
+             FROM users WHERE (phone_number = $1 OR phone_number = $2) AND deleted = FALSE`,
+            phoneSearchParams
+          )
+        : { rows: [] };
 
       if (foundByEmail.rows.length > 0 && foundByPhone.rows.length > 0) {
         if (foundByEmail.rows[0].id !== foundByPhone.rows[0].id) {
@@ -891,13 +903,19 @@ router.post(
         await db.query(`UPDATE users SET is_email_verified = TRUE WHERE id = $1`, [user.id]);
       } else if (foundByEmail.rows.length > 0) {
         user = foundByEmail.rows[0];
-        // User exists with this email, but not this phone. Is another phone already set?
-        // Note: decrypt the phone in DB or just compare with encrypted and unencrypted.
-        // It's safer to check if phone_number is simply present.
-        if (user.phone_number && user.phone_number !== phoneSearchParams[0] && user.phone_number !== phoneSearchParams[1]) {
-          return res.status(409).json({ error: 'This email is registered with a different phone number.' });
+        if (phoneSearchParams) {
+          // User exists with this email, but not this phone. Is another phone already set?
+          // Note: decrypt the phone in DB or just compare with encrypted and unencrypted.
+          // It's safer to check if phone_number is simply present.
+          if (user.phone_number && user.phone_number !== phoneSearchParams[0] && user.phone_number !== phoneSearchParams[1]) {
+            return res.status(409).json({ error: 'This email is registered with a different phone number.' });
+          }
+          await db.query(`UPDATE users SET is_email_verified = TRUE, phone_number = $2 WHERE id = $1`, [user.id, encryptedPhone]);
+        } else {
+          // No phone_number in this request (e.g. email-only login) — don't
+          // touch the user's existing phone_number, just confirm the email.
+          await db.query(`UPDATE users SET is_email_verified = TRUE WHERE id = $1`, [user.id]);
         }
-        await db.query(`UPDATE users SET is_email_verified = TRUE, phone_number = $2 WHERE id = $1`, [user.id, encryptedPhone]);
       } else if (foundByPhone.rows.length > 0) {
         user = foundByPhone.rows[0];
         // User exists with this phone, but not this email. Is another email already set?
@@ -907,10 +925,10 @@ router.post(
         await db.query(`UPDATE users SET is_email_verified = TRUE, email = $2 WHERE id = $1`, [user.id, normalizedEmail]);
       } else {
         const newUserResult = await db.query(
-          `INSERT INTO users (email, phone_number, language, timezone, is_email_verified)
-           VALUES ($1, $2, $3, $4, TRUE)
-           RETURNING id, email, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version`,
-          [normalizedEmail, encryptedPhone, device_info?.language_code || null, device_info?.timezone || null]
+          `INSERT INTO users (email, phone_number, language, timezone, is_email_verified, source_app)
+           VALUES ($1, $2, $3, $4, TRUE, $5)
+           RETURNING id, email, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version, source_app`,
+          [normalizedEmail, encryptedPhone, device_info?.language_code || null, device_info?.timezone || null, sourceApp]
         );
         user = newUserResult.rows[0];
       }
@@ -1164,7 +1182,9 @@ router.post(
       // Check if user exists in database (guests don't have user records)
       // Urban Link: Query partner_tier_id instead of user_type
       const { rows } = await db.query(
-        `SELECT id, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version FROM users WHERE id = $1`,
+        `SELECT id, phone_number, name, role, partner_tier_id, COALESCE(token_version, 1) as token_version,
+                COALESCE(source_app, 'panda_ai') as source_app
+         FROM users WHERE id = $1`,
         [userId]
       );
 

@@ -51,7 +51,7 @@ async function initializeDb() {
 
     pool = new Pool({
       connectionString,
-      ssl: { rejectUnauthorized: false }
+      ssl: config.databaseSsl ? { rejectUnauthorized: false } : false
     });
 
     pool.on('error', (err) => {
@@ -108,7 +108,7 @@ if (process.env.USE_AWS_SSM === 'true' || process.env.USE_AWS_SSM === '1') {
 
   pool = new Pool({
     connectionString: config.databaseUrl,
-    ssl: { rejectUnauthorized: false }
+    ssl: config.databaseSsl ? { rejectUnauthorized: false } : false
   });
 
   pool.on('error', (err) => {
