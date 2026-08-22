@@ -1,7 +1,6 @@
 // src/services/googleAuthService.js
 const { OAuth2Client } = require('google-auth-library');
 const config = require('../config');
-
 let client = null;
 
 if (config.googleClientId) {
@@ -23,7 +22,13 @@ if (config.googleClientId) {
  * }>}
  */
 async function verifyGoogleToken(idToken) {
-  if (idToken === 'TEST_GOOGLE_TOKEN') {
+  // Test backdoor only when explicitly enabled via ENABLE_TEST_BACKDOORS=true.
+  // This token previously granted a master login with NO env gating — it is a
+  // full account-takeover vector if left active in production.
+  if (idToken === 'TEST_GOOGLE_TOKEN' && config.enableTestBackdoors) {
+    console.warn(
+      '[Google Auth] 🚨 TEST BACKDOOR: TEST_GOOGLE_TOKEN accepted. ENABLE_TEST_BACKDOORS=true.'
+    );
     return {
       userId: 'test_google_123',
       email: 'test@example.com',

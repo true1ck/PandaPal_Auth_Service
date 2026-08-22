@@ -25,6 +25,8 @@ const {
   rateLimitRequestOtpByIp,
   rateLimitVerifyOtpByPhone,
   rateLimitVerifyOtpByEmail,
+  rateLimitCheckUserByIp,
+  rateLimitGuestLoginByIp,
   incrementFailedVerify,
   checkEnumerationRateLimit,
   blockIpForEnumeration,
@@ -253,9 +255,11 @@ router.post(
 // POST /auth/check-user
 // Check if user exists by phone number (for sign-in flow)
 // This prevents sending OTP to non-existent users
+// Rate-limited by IP: this endpoint is an account-existence oracle.
 router.post(
   '/check-user',
   validateRequestOtpBody, // Reuse phone number validation
+  rateLimitCheckUserByIp,
   async (req, res) => {
     const clientIp = req.ip || req.connection.remoteAddress || 'unknown';
 
@@ -345,7 +349,8 @@ router.post(
 // POST /auth/guest-login
 // Generate guest JWT tokens without requiring phone authentication
 // No database record is created - guest tokens are stateless
-router.post('/guest-login', async (req, res) => {
+// Rate-limited by IP: mints 24h tokens with no DB record.
+router.post('/guest-login', rateLimitGuestLoginByIp, async (req, res) => {
   const clientIp = req.ip || req.connection.remoteAddress || 'unknown';
 
   // Check if IP is blocked

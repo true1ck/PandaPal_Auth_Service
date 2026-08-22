@@ -70,6 +70,26 @@ if (isProduction && corsAllowedOrigins.length === 0) {
   );
 }
 
+// === SECURITY: TEST BACKDOOR KILL-SWITCH ===
+// Gates ALL test bypasses (fixed OTP '1234' identifiers, TEST_GOOGLE_TOKEN).
+// Default OFF everywhere; must be opted into explicitly per environment.
+// Used intentionally for app-store reviewer access during review windows ONLY.
+// TRIGGER TO DISABLE (see PANDAPAL_PRODUCTION_TRANSITION_LEDGER.md §3):
+// remove from .env as soon as store review completes.
+const enableTestBackdoors = process.env.ENABLE_TEST_BACKDOORS === 'true';
+
+if (enableTestBackdoors) {
+  console.warn(
+    '🚨 [SECURITY] ENABLE_TEST_BACKDOORS=true — test OTP bypasses and TEST_GOOGLE_TOKEN are ACTIVE. Never enable outside a controlled review window.'
+  );
+}
+
+if (enableTestBackdoors && isProduction) {
+  console.warn(
+    '🚨 [SECURITY] Test backdoors are enabled IN PRODUCTION. This must only happen during an active app-store review window.'
+  );
+}
+
 module.exports = {
   databaseUrl: process.env.DATABASE_URL,
   // Supabase (and most managed Postgres) require SSL; a local/dev Postgres
@@ -91,5 +111,6 @@ module.exports = {
   emailFrom: process.env.EMAIL_FROM,
   enablePhoneOtp: process.env.ENABLE_PHONE_OTP !== 'false',
   enableEmailOtp: process.env.ENABLE_EMAIL_OTP !== 'false',
+  enableTestBackdoors,
 };
 

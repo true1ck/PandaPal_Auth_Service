@@ -40,6 +40,12 @@ const config = {
   ENUMERATION_IP_10MIN_LIMIT: parseInt(process.env.ENUMERATION_IP_10MIN_LIMIT || '2', 10), // Reduced from 20
   ENUMERATION_IP_HOUR_LIMIT: parseInt(process.env.ENUMERATION_IP_HOUR_LIMIT || '5', 10), // Reduced from 100
   ENUMERATION_BLOCK_DURATION: parseInt(process.env.ENUMERATION_BLOCK_DURATION || '3600', 10), // 1 hour block
+
+  // === SECURITY HARDENING: UNAUTHENTICATED SURFACES ===
+  // /auth/check-user is an account-existence oracle; /auth/guest-login mints
+  // stateless JWTs with no DB record. Both were previously unthrottled.
+  CHECK_USER_IP_10MIN_LIMIT: parseInt(process.env.CHECK_USER_IP_10MIN_LIMIT || '30', 10),
+  GUEST_LOGIN_IP_HOUR_LIMIT: parseInt(process.env.GUEST_LOGIN_IP_HOUR_LIMIT || '10', 10),
 };
 
 /**
@@ -354,6 +360,60 @@ async function rateLimitRequestOtpByIp(req, res, next) {
 }
 
 /**
+ * Middleware: Rate limit /auth/check-user by IP.
+ * This endpoint is an account-existence oracle (200 vs 404) and must not be
+ * scannable at speed.
+ */
+async function rateLimitCheckUserByIp(req, res, next) {
+  try {
+    const ip = req.ip || req.connection.remoteAddress || 'unknown';
+
+    const key = `check_user:ip:${ip}:10min`;
+    const count = await incrementCounter(key, 600); // 10 minutes
+
+    if (count > config.CHECK_USER_IP_10MIN_LIMIT) {
+      return res.status(429).json({
+        success: false,
+        message: 'Too many requests. Please try again later.',
+      });
+    }
+
+    next();
+  } catch (err) {
+    console.error('rateLimitCheckUserByIp error:', err);
+    // On error, allow the request to proceed (fail open)
+    next();
+  }
+}
+
+/**
+ * Middleware: Rate limit /auth/guest-login by IP.
+ * Mints stateless 24h JWTs with no DB record — unthrottled it is a free
+ * token farm for abuse.
+ */
+async function rateLimitGuestLoginByIp(req, res, next) {
+  try {
+    const ip = req.ip || req.connection.remoteAddress || 'unknown';
+
+    const key = `guest_login:ip:${ip}:hour`;
+    const count = await incrementCounter(key, 3600); // 1 hour
+
+    if (count > config.GUEST_LOGIN_IP_HOUR_LIMIT) {
+      return res.status(429).json({
+        success: false,
+        message: 'Too many guest sessions requested. Please try again later.',
+      });
+    }
+
+    next();
+  } catch (err) {
+    console.error('rateLimitGuestLoginByIp error:', err);
+    // On error, allow the request to proceed (fail open)
+    next();
+  }
+}
+
+/**
  * === ADDED FOR OTP ATTEMPT LIMIT ===
  * Middleware: Rate limit failed OTP verification attempts per phone
  */
@@ -533,6 +593,8 @@ module.exports = {
   rateLimitRequestOtpByIp,
   rateLimitVerifyOtpByPhone,
   rateLimitVerifyOtpByEmail,
+  rateLimitCheckUserByIp,
+  rateLimitGuestLoginByIp,
   markActiveOtp,
   incrementFailedVerify,
   isIpBlockedForEnumeration,

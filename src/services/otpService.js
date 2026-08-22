@@ -1,6 +1,8 @@
 // src/services/otpService.js
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const db = require('../db');
+const config = require('../config');
 const { markActiveOtp } = require('../middleware/rateLimitMiddleware');
 // === SECURITY HARDENING: FIELD-LEVEL ENCRYPTION ===
 const { encryptPhoneNumber } = require('../utils/fieldEncryption');
@@ -40,10 +42,23 @@ function extractCountryCode(phoneNumber) {
 }
 
 /**
- * Generate a random 4-digit OTP code
+ * Generate a random 4-digit OTP code.
+ * Uses crypto.randomInt (CSPRNG) — Math.random is predictable and must
+ * never be used for security codes.
  */
 function generateOtpCode() {
-  return Math.floor(1000 + Math.random() * 9000).toString();
+  return crypto.randomInt(1000, 10000).toString();
+}
+
+// === SECURITY: TEST BACKDOOR IDENTIFIERS ===
+// Only active when ENABLE_TEST_BACKDOORS=true in the environment (see config.js).
+// Used for app-store reviewer access during review windows ONLY.
+const TEST_BACKDOOR_IDENTIFIERS = ['1234567890', '+911234567890', 'test@example.com', 'newuser4@example.com'];
+const TEST_BACKDOOR_OTP = '1234';
+
+function testBackdoorActiveFor(identifier) {
+  if (!config.enableTestBackdoors) return false;
+  return TEST_BACKDOOR_IDENTIFIERS.includes(String(identifier || '').trim().toLowerCase());
 }
 
 /**
@@ -53,15 +68,16 @@ function generateOtpCode() {
  * @returns {Promise<{code: string}>} - The generated OTP code
  */
 async function createOtp(identifier, type = 'phone') {
-  // === DEBUGGING: TEST OTP BYPASS ===
-  const testIdentifiers = ["1234567890", "+911234567890", "test@example.com"];
-  const testOtpCode = "1234";
   const normalizedIdentifier = identifier.trim().toLowerCase();
-  
-  const code = testIdentifiers.includes(normalizedIdentifier) ? testOtpCode : generateOtpCode();
-  
-  if (testIdentifiers.includes(normalizedIdentifier)) {
-    console.log(`[OTP Service] 🔧 DEBUG MODE: Test OTP generated for ${type}:`, normalizedIdentifier, '- Code:', testOtpCode);
+
+  // Test backdoor only when explicitly enabled via ENABLE_TEST_BACKDOORS=true
+  const usingTestBackdoor = testBackdoorActiveFor(normalizedIdentifier);
+  const code = usingTestBackdoor ? TEST_BACKDOOR_OTP : generateOtpCode();
+
+  if (usingTestBackdoor) {
+    console.warn(
+      `[OTP Service] 🚨 TEST BACKDOOR: fixed OTP issued for ${type} reviewer identifier (identifier not logged). ENABLE_TEST_BACKDOORS=true.`
+    );
   }
   
   const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
@@ -120,18 +136,19 @@ async function createOtp(identifier, type = 'phone') {
  * @returns {Promise<{ok: boolean, reason?: string}>} - Whether the OTP is valid
  */
 async function verifyOtp(identifier, code, type = 'phone') {
-  const testIdentifiers = ["1234567890", "+911234567890", "test@example.com", "newuser4@example.com"];
-  const testOtpCode = "1234";
-  
   const codeStr = String(code).trim();
   const normalizedIdentifier = identifier.trim().toLowerCase();
-  
-  if (testIdentifiers.includes(normalizedIdentifier) && codeStr === testOtpCode) {
-    console.log(`[OTP Service] 🔧 DEBUG MODE: Test OTP bypass activated for ${type}:`, normalizedIdentifier);
+
+  // Test backdoor only when explicitly enabled via ENABLE_TEST_BACKDOORS=true
+  if (testBackdoorActiveFor(normalizedIdentifier) && codeStr === TEST_BACKDOOR_OTP) {
+    console.warn(
+      `[OTP Service] 🚨 TEST BACKDOOR: OTP bypass accepted for ${type} reviewer identifier. ENABLE_TEST_BACKDOORS=true.`
+    );
     return { ok: true };
   }
-  
-  console.log(`[OTP Service] Verifying OTP for ${type}:`, type === 'phone' ? identifier.replace(/\d(?=\d{4})/g, '*') : identifier, 'Code:', code);
+
+  // Log identifier masked — NEVER log the raw code or hash material.
+  console.log(`[OTP Service] Verifying OTP for ${type}:`, type === 'phone' ? identifier.replace(/\d(?=\d{4})/g, '*') : normalizedIdentifier);
   
   let result;
   
@@ -258,9 +275,9 @@ async function verifyOtp(identifier, code, type = 'phone') {
   // This ensures all code paths take similar time
   // Even if we know the OTP is expired or max attempts exceeded, we still compare
   // to prevent attackers from distinguishing between different failure modes
-  console.log('[OTP Service] Comparing code:', code, 'with hash (first 20 chars):', hashToCompare?.substring(0, 20) + '...');
+  // NOTE: never log the candidate code or hash material here.
   const matches = await bcrypt.compare(code, hashToCompare);
-  console.log('[OTP Service] bcrypt.compare result:', matches);
+  console.log('[OTP Service] bcrypt.compare completed');
 
   // === SECURITY HARDENING: TIMING ATTACK PROTECTION ===
   // Determine the actual result after constant-time comparison
@@ -290,7 +307,7 @@ async function verifyOtp(identifier, code, type = 'phone') {
 
   // Check if code matches (only if not expired and not max attempts)
   if (!matches) {
-    console.log('[OTP Service] ❌ Code mismatch! Code provided:', code, 'does not match stored hash');
+    console.log('[OTP Service] ❌ Code mismatch (candidate code not logged)');
     // === ADDED FOR OTP ATTEMPT LIMIT ===
     // Increment attempt count
     if (otpRecord.id) {
