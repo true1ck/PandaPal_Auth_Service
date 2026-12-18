@@ -870,7 +870,7 @@ router.post(
       const phoneSearchParams = normalizedPhone ? preparePhoneSearchParams(normalizedPhone) : null;
 
       const verificationResult = await executeOtpVerifyWithTiming(async () => {
-        const isValid = await verifyOtp(normalizedEmail, code, 'email');
+        const isValid = (await verifyOtp(normalizedEmail, code, 'email')).ok; // verifyOtp returns {ok, reason}, an object is always truthy
         if (!isValid) {
           await incrementFailedVerify(normalizedEmail);
           return { error: 'Invalid or expired code', status: 400 };
