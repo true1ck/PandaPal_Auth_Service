@@ -849,7 +849,7 @@ router.post(
       // Which product this login belongs to (defaults to this service's
       // original consumer). Stamped on new users and echoed in the JWT so
       // each product's backend can reject tokens scoped to the other.
-      const sourceApp = app === 'flockivo' ? 'flockivo' : 'panda_ai';
+      const sourceApp = ['flockivo', 'quantboard'].includes(app) ? app : 'panda_ai';
       // Only encrypt/search by phone number when the caller actually
       // provided one — email-only apps (e.g. Flockivo business login) may
       // have no phone captured at all.
