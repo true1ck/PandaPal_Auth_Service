@@ -28,13 +28,13 @@ if (config.emailHost && config.emailUser && config.emailPass) {
  */
 async function sendOtpEmail(email, code) {
   const mailOptions = {
-    from: config.emailFrom || '"Auth Service" <noreply@example.com>',
+    from: config.emailFrom || '"PandaPal.Ai" <noreply@example.com>',
     to: email,
-    subject: 'Your Authentication Code',
-    text: `Your authentication code is: ${code}\nThis code will expire in 2 minutes. Do not share it with anyone.`,
+    subject: 'Your PandaPal.Ai Verification Code',
+    text: `Your PandaPal.Ai verification code is: ${code}\nThis code will expire in 2 minutes. Do not share it with anyone.`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
-        <h2 style="color: #333; text-align: center;">Authentication Code</h2>
+        <h2 style="color: #333; text-align: center;">PandaPal.Ai Verification Code</h2>
         <p style="color: #555; font-size: 16px;">Your verification code is:</p>
         <div style="background-color: #f5f5f5; padding: 15px; border-radius: 4px; text-align: center; margin: 20px 0;">
           <strong style="font-size: 28px; letter-spacing: 5px; color: #000;">${code}</strong>
@@ -46,11 +46,19 @@ async function sendOtpEmail(email, code) {
 
   try {
     if (!transporter) {
-      console.log('--------------------------------------------------');
-      console.log(`[MOCK EMAIL] To: ${email}`);
-      console.log(`[MOCK EMAIL] Subject: ${mailOptions.subject}`);
-      console.log(`[MOCK EMAIL] Code: ${code}`);
-      console.log('--------------------------------------------------');
+      // Mock mode: only ever surface the code in development. In staging/prod a
+      // misconfigured SMTP must not silently turn log files into an OTP oracle.
+      if (process.env.NODE_ENV === 'development') {
+        console.log('--------------------------------------------------');
+        console.log(`[MOCK EMAIL] To: ${email}`);
+        console.log(`[MOCK EMAIL] Subject: ${mailOptions.subject}`);
+        console.log(`[DEV-ONLY][MOCK EMAIL] Code: ${code}`);
+        console.log('--------------------------------------------------');
+      } else {
+        console.error(
+          '[Email Service] SMTP unconfigured — OTP email NOT delivered and code suppressed from logs (non-development).'
+        );
+      }
       return { success: true, messageId: 'mock-message-id' };
     }
 

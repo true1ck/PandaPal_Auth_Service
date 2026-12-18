@@ -25,6 +25,8 @@ const {
   rateLimitRequestOtpByIp,
   rateLimitVerifyOtpByPhone,
   rateLimitVerifyOtpByEmail,
+  rateLimitCheckUserByIp,
+  rateLimitGuestLoginByIp,
   incrementFailedVerify,
   checkEnumerationRateLimit,
   blockIpForEnumeration,
@@ -253,9 +255,11 @@ router.post(
 // POST /auth/check-user
 // Check if user exists by phone number (for sign-in flow)
 // This prevents sending OTP to non-existent users
+// Rate-limited by IP: this endpoint is an account-existence oracle.
 router.post(
   '/check-user',
   validateRequestOtpBody, // Reuse phone number validation
+  rateLimitCheckUserByIp,
   async (req, res) => {
     const clientIp = req.ip || req.connection.remoteAddress || 'unknown';
 
@@ -345,7 +349,8 @@ router.post(
 // POST /auth/guest-login
 // Generate guest JWT tokens without requiring phone authentication
 // No database record is created - guest tokens are stateless
-router.post('/guest-login', async (req, res) => {
+// Rate-limited by IP: mints 24h tokens with no DB record.
+router.post('/guest-login', rateLimitGuestLoginByIp, async (req, res) => {
   const clientIp = req.ip || req.connection.remoteAddress || 'unknown';
 
   // Check if IP is blocked
@@ -763,9 +768,16 @@ router.post(
         
         // Ensure email and phone aren't linked to different accounts before sending OTP
         if (phone_number) {
-          const phoneSearchParams = preparePhoneSearchParams(phone_number);
+          // The mobile UI captures the national number (for example,
+          // 9876543210) while signup stores E.164 (+919876543210). Always
+          // normalize before searching so both steps address the same user.
+          const normalizedPhone = normalizePhone(phone_number);
+          const phoneSearchParams = preparePhoneSearchParams(normalizedPhone);
           const usersResult = await db.query(
-            `SELECT id, email, phone_number FROM users WHERE email = $1 OR phone_number = $2 OR phone_number = $3`,
+            `SELECT id, email, phone_number
+             FROM users
+             WHERE deleted = FALSE
+               AND (email = $1 OR phone_number = $2 OR phone_number = $3)`,
             [normalizedEmail, phoneSearchParams[0], phoneSearchParams[1]]
           );
           const users = usersResult.rows;
@@ -853,8 +865,9 @@ router.post(
       // Only encrypt/search by phone number when the caller actually
       // provided one — email-only apps (e.g. Flockivo business login) may
       // have no phone captured at all.
-      const encryptedPhone = phone_number ? encryptPhoneNumber(phone_number) : null;
-      const phoneSearchParams = phone_number ? preparePhoneSearchParams(phone_number) : null;
+      const normalizedPhone = phone_number ? normalizePhone(phone_number) : null;
+      const encryptedPhone = normalizedPhone ? encryptPhoneNumber(normalizedPhone) : null;
+      const phoneSearchParams = normalizedPhone ? preparePhoneSearchParams(normalizedPhone) : null;
 
       const verificationResult = await executeOtpVerifyWithTiming(async () => {
         const isValid = await verifyOtp(normalizedEmail, code, 'email');

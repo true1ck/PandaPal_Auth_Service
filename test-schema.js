@@ -1,7 +1,13 @@
+require('dotenv').config();
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  console.error('DATABASE_URL is not set (put it in .env). Refusing to run.');
+  process.exit(1);
+}
 const { Pool } = require('pg');
 async function run() {
   const pool = new Pool({
-    connectionString: "postgresql://postgres.pipkoksglgfufwswsfuo:PandaPalAuth2026!@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres",
+    connectionString: DATABASE_URL,
     ssl: { rejectUnauthorized: false }
   });
   const res = await pool.query(`
