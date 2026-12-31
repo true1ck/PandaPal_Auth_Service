@@ -1,14 +1,18 @@
-const { test, before, after } = require('node:test');
+const nodeTest = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { startTestApp } = require('./helpers/testApp');
+
+// These need a real Postgres. Without one they are reported as skipped, so
+// `npm test` still works with no database (verify-email-otp.test.js).
+const skip = !process.env.TEST_DATABASE_URL && 'set TEST_DATABASE_URL to a local throwaway database';
+const test = (name, fn) => nodeTest.test(name, { skip }, fn);
 
 let app;
-before(async () => {
-  app = await startTestApp();
+nodeTest.before(async () => {
+  if (!skip) app = await require('./helpers/testApp').startTestApp();
 });
-after(async () => {
-  await app.stop();
+nodeTest.after(async () => {
+  await app?.stop();
 });
 
 // A fresh address or number per test: no shared rows, no resend lock.
