@@ -16,7 +16,7 @@
  * - JWT_KEYS_JSON: JSON object mapping key IDs to secrets
  *   Example: {"1": "secret1", "2": "secret2"}
  * - JWT_ISSUER: Issuer claim (iss) for tokens (default: 'farm-auth-service')
- * - JWT_AUDIENCE: Audience claim (aud) for tokens (default: 'mobile-app')
+ * - JWT_AUDIENCE: Audience claim (aud) for tokens (default: 'authenticated', what tokenService signs)
  * 
  * TODO: In production, load keys from a secrets manager (AWS Secrets Manager, 
  *       HashiCorp Vault, etc.) instead of environment variables
@@ -28,7 +28,7 @@ const crypto = require('crypto');
 // Load keys from environment
 const ACTIVE_KEY_ID = process.env.JWT_ACTIVE_KEY_ID || '1';
 const JWT_ISSUER = process.env.JWT_ISSUER || 'farm-auth-service';
-const JWT_AUDIENCE = process.env.JWT_AUDIENCE || 'mobile-app';
+const JWT_AUDIENCE = process.env.JWT_AUDIENCE || 'authenticated';
 
 // Parse keys from environment
 // Format: JWT_KEYS_JSON='{"1":"secret1","2":"secret2"}'

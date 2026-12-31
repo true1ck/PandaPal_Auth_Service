@@ -861,7 +861,7 @@ router.post(
       // Which product this login belongs to (defaults to this service's
       // original consumer). Stamped on new users and echoed in the JWT so
       // each product's backend can reject tokens scoped to the other.
-      const sourceApp = app === 'flockivo' ? 'flockivo' : 'panda_ai';
+      const sourceApp = ['flockivo', 'quantboard'].includes(app) ? app : 'panda_ai';
       // Only encrypt/search by phone number when the caller actually
       // provided one — email-only apps (e.g. Flockivo business login) may
       // have no phone captured at all.
@@ -870,7 +870,7 @@ router.post(
       const phoneSearchParams = normalizedPhone ? preparePhoneSearchParams(normalizedPhone) : null;
 
       const verificationResult = await executeOtpVerifyWithTiming(async () => {
-        const isValid = await verifyOtp(normalizedEmail, code, 'email');
+        const isValid = (await verifyOtp(normalizedEmail, code, 'email')).ok; // verifyOtp returns {ok, reason}, an object is always truthy
         if (!isValid) {
           await incrementFailedVerify(normalizedEmail);
           return { error: 'Invalid or expired code', status: 400 };
